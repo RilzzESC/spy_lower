@@ -4,9 +4,6 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import org.json.JSONObject
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 class ShopeePayQrisListenerService : NotificationListenerService() {
@@ -35,7 +32,10 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
         val text = (bigText ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()).trim()
         val combined = "$title $text".lowercase()
 
-        if (!isShopeePayQrisPayment(combined)) return
+        if (config.filterStrictQris && !isShopeePayQrisPayment(combined)) {
+            store.appendLog("[$pkg] $title: $text", "Dilewati (bukan QRIS)")
+            return
+        }
 
         val fingerprint = "$pkg|$title|$text"
         val now = System.currentTimeMillis()
@@ -53,7 +53,8 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
         }.toString()
 
         ioExecutor.execute {
-            postToServer(config.serverUrl, config.apiKey, payload, "$title: $text")
+            val res = NetworkClient.postJson(config.serverUrl, config.apiKey, payload)
+            store.recordResult(res.message, "$title: $text", incremented = res.ok)
         }
     }
 
@@ -69,44 +70,6 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
             lowerContent.contains("rp")
 
         return hasQris && hasIncomingSignal
-    }
-
-    private fun postToServer(serverUrl: String, apiKey: String, payload: String, preview: String) {
-        if (serverUrl.isBlank()) {
-            store.recordResult("URL kosong", preview, incremented = false)
-            return
-        }
-
-        var conn: HttpURLConnection? = null
-        try {
-            val url = URL(serverUrl)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 8000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                if (apiKey.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $apiKey")
-                }
-            }
-
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(payload)
-                writer.flush()
-            }
-
-            val code = conn.responseCode
-            if (code in 200..299) {
-                store.recordResult("Terkirim ($code)", preview, incremented = true)
-            } else {
-                store.recordResult("Gagal HTTP $code", preview, incremented = false)
-            }
-        } catch (e: Exception) {
-            store.recordResult("Error: ${e.javaClass.simpleName}", preview, incremented = false)
-        } finally {
-            conn?.disconnect()
-        }
     }
 
     override fun onDestroy() {
