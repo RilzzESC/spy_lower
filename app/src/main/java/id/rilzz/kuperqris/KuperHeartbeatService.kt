@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -133,7 +134,7 @@ class KuperHeartbeatService : Service() {
         val queue = store.getRetryQueue()
         if (queue.isEmpty()) return
 
-        val remaining = mutableListOf<org.json.JSONObject>()
+        val remaining = mutableListOf<JSONObject>()
         for (item in queue) {
             val payload = item.optString("payload", "")
             val preview = item.optString("preview", "Retry QRIS")

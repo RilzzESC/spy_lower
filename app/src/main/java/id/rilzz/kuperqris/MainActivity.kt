@@ -73,7 +73,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
     var serverUrl by remember { mutableStateOf(config.serverUrl) }
     var apiKey by remember { mutableStateOf(config.apiKey) }
     var packagesText by remember { mutableStateOf(config.allowedPackages.joinToString(", ")) }
-    var ttlSeconds by remember { mutableFloatStateOf(config.ttlSeconds.toFloat()) }
+    var ttlSeconds by remember { mutableStateOf(config.ttlSeconds.toFloat()) }
     var filterStrictQris by remember { mutableStateOf(config.filterStrictQris) }
     var logs by remember { mutableStateOf(store.getLogs()) }
     var statusFeedback by remember { mutableStateOf<String?>(null) }
@@ -128,7 +128,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                     Column {
                         Text("Kuper QRIS Bridge", fontWeight = FontWeight.Bold)
                         Text(
-                            "v2.2 • Single Health + Payment Filter",
+                            "v2.3 • Single Health + Payment Filter",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
