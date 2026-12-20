@@ -12,6 +12,8 @@ class QrisPayload(BaseModel):
     package_name: str
     title: str
     message: str
+    amount_raw: str = ""
+    ref_code: str = ""
     post_time_ms: int
     device_time_ms: int
 
@@ -28,5 +30,8 @@ def receive_qris(payload: QrisPayload, authorization: str | None = Header(defaul
     if EXPECTED_TOKEN and authorization != f"Bearer {EXPECTED_TOKEN}":
         raise HTTPException(status_code=401, detail="Unauthorized")
     now = datetime.now().strftime("%H:%M:%S")
-    print(f"[QRIS {now}] {payload.package_name} | {payload.title} -> {payload.message}")
+    print(
+        f"[PAYMENT {now}] {payload.package_name} | {payload.title} | "
+        f"amount={payload.amount_raw} ref={payload.ref_code} -> {payload.message}"
+    )
     return {"ok": True, "source": payload.source}

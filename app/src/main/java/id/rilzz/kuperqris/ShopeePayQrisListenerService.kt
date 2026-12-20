@@ -6,6 +6,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.regex.Pattern
 
 class ShopeePayQrisListenerService : NotificationListenerService() {
 
@@ -36,8 +37,8 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
 
         Log.d(TAG, "pkg=$pkg title=$title text=$text")
 
-        if (config.filterStrictQris && !isShopeePayQrisPayment(combined)) {
-            store.appendLog("[$pkg] $title: $text", "Dilewati (bukan QRIS)")
+        if (config.filterStrictQris && !isShopeePayPayment(combined)) {
+            store.appendLog("[$pkg] $title: $text", "Dilewati (bukan payment)")
             return
         }
 
@@ -47,11 +48,16 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
         lastFingerprint = fingerprint
         lastSentAt = now
 
+        val refCode = extractRef(combined)
+        val amountRaw = extractAmount(combined)
+
         val payload = JSONObject().apply {
-            put("source", "shopeepay_qris")
+            put("source", "shopeepay_payment")
             put("package_name", sbn.packageName)
             put("title", title)
             put("message", text)
+            put("amount_raw", amountRaw)
+            put("ref_code", refCode)
             put("post_time_ms", sbn.postTime)
             put("device_time_ms", now)
         }.toString()
@@ -68,18 +74,31 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
         }
     }
 
-    private fun isShopeePayQrisPayment(lowerContent: String): Boolean {
+    private fun isShopeePayPayment(lowerContent: String): Boolean {
         val blockedPromo = listOf("voucher", "diskon", "cashback promo", "gratis ongkir", "klaim", "iklan")
         if (blockedPromo.any { lowerContent.contains(it) }) return false
 
-        val hasQris = lowerContent.contains("qris") || lowerContent.contains("qr code")
-        val hasIncomingSignal = lowerContent.contains("diterima") ||
-            lowerContent.contains("berhasil") ||
-            lowerContent.contains("masuk") ||
+        val hasPaymentSignal = lowerContent.contains("payment of") ||
+            lowerContent.contains("has been received") ||
+            lowerContent.contains("received") ||
             lowerContent.contains("pembayaran") ||
-            lowerContent.contains("rp")
+            lowerContent.contains("diterima") ||
+            lowerContent.contains("berhasil") ||
+            lowerContent.contains("qris") ||
+            lowerContent.contains("qr code")
 
-        return hasQris && hasIncomingSignal
+        val hasCurrency = lowerContent.contains("rp") || lowerContent.contains("idr")
+        return hasPaymentSignal && hasCurrency
+    }
+
+    private fun extractAmount(lowerContent: String): String {
+        val matcher = Pattern.compile("(?:rp|idr)\s*[0-9][0-9.,]*").matcher(lowerContent)
+        return if (matcher.find()) matcher.group().trim() else ""
+    }
+
+    private fun extractRef(lowerContent: String): String {
+        val matcher = Pattern.compile("ref[:\s]+([a-z0-9_-]+)").matcher(lowerContent)
+        return if (matcher.find()) matcher.group(1).orEmpty() else ""
     }
 
     override fun onDestroy() {

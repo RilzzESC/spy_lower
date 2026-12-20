@@ -17,12 +17,14 @@ import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class KuperHeartbeatService : Service() {
 
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private lateinit var store: QrisConfigStore
     private var future: ScheduledFuture<*>? = null
+    private val heartbeatInFlight = AtomicBoolean(false)
 
     override fun onCreate() {
         super.onCreate()
@@ -50,8 +52,14 @@ class KuperHeartbeatService : Service() {
             )
         )
 
+        val triggerNow = intent?.getBooleanExtra(EXTRA_TRIGGER_NOW, false) ?: false
         scheduleNextAlarm(applicationContext, config.ttlSeconds)
-        restartScheduler(config.ttlSeconds)
+
+        if (triggerNow) {
+            scheduler.execute { runHeartbeatCycle(force = true) }
+        } else if (future == null || future?.isDone == true) {
+            restartScheduler(config.ttlSeconds)
+        }
         return START_STICKY
     }
 
@@ -61,7 +69,7 @@ class KuperHeartbeatService : Service() {
         Log.d(TAG, "onTaskRemoved, isRunning=${config.isRunning}")
         if (config.isRunning) {
             scheduleNextAlarm(applicationContext, config.ttlSeconds)
-            start(applicationContext, triggerHeartbeatNow = true)
+            start(applicationContext, triggerHeartbeatNow = false)
         }
     }
 
@@ -69,15 +77,27 @@ class KuperHeartbeatService : Service() {
         future?.cancel(false)
         val period = ttlSeconds.coerceIn(5, 300).toLong()
         future = scheduler.scheduleAtFixedRate({
-            runHeartbeatCycle()
+            runHeartbeatCycle(force = false)
         }, 0L, period, TimeUnit.SECONDS)
     }
 
-    private fun runHeartbeatCycle() {
+    private fun runHeartbeatCycle(force: Boolean) {
         val config = store.load()
         if (!config.isRunning) {
             Log.d(TAG, "isRunning=false, stopping service")
             stopSelf()
+            return
+        }
+
+        val minGapMs = (config.ttlSeconds.coerceIn(5, 300) * 1000L) - 1500L
+        val now = System.currentTimeMillis()
+        if (!force && config.lastCheckTime > 0L && (now - config.lastCheckTime) < minGapMs) {
+            Log.d(TAG, "Skip duplicate health check within TTL window")
+            return
+        }
+
+        if (!heartbeatInFlight.compareAndSet(false, true)) {
+            Log.d(TAG, "Heartbeat already in flight, skipping")
             return
         }
 
@@ -102,6 +122,7 @@ class KuperHeartbeatService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "Heartbeat error", e)
         } finally {
+            heartbeatInFlight.set(false)
             if (wakeLock.isHeld) {
                 runCatching { wakeLock.release() }
             }
@@ -184,11 +205,12 @@ class KuperHeartbeatService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "id.rilzz.kuperqris.ACTION_START"
         const val ACTION_STOP = "id.rilzz.kuperqris.ACTION_STOP"
+        const val EXTRA_TRIGGER_NOW = "trigger_now"
 
         fun start(context: Context, triggerHeartbeatNow: Boolean = false) {
             val intent = Intent(context, KuperHeartbeatService::class.java).apply {
                 action = ACTION_START
-                putExtra("trigger_now", triggerHeartbeatNow)
+                putExtra(EXTRA_TRIGGER_NOW, triggerHeartbeatNow)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

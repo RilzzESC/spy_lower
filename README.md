@@ -1,7 +1,6 @@
-# Kuper QRIS ShopeePay Bridge v2.1
+# Kuper QRIS ShopeePay Bridge v2.2
 
-## Pembaruan Utama v2.1
-- **Logcat Diagnostik Lengkap:** `Log.d` / `Log.e` aktif di `KuperHeartbeatService`, `ShopeePayQrisListenerService`, `NetworkClient`, `HeartbeatAlarmReceiver`, dan `BootReceiver`.
-- **Ketahanan Latar Belakang (HiOS 16.3.0):** kombinasi `ScheduledExecutorService`, `AlarmManager.setAndAllowWhileIdle`, `PARTIAL_WAKE_LOCK` singkat saat cek, `onTaskRemoved` auto-restart, dan `BootReceiver`.
-- **Antrean Retry Lokal:** payload QRIS yang gagal terkirim saat koneksi drop disimpan ke antrean dan otomatis dikirim ulang saat heartbeat berikutnya berhasil.
-- **Log Server `/health`:** `server/main.py` sekarang mencetak timestamp setiap `GET /health` masuk.
+## Pembaruan Utama v2.2
+- **Filter Notifikasi Tanpa Kata QRIS:** mendukung format seperti `Payment of Rp10 received` / `A payment of Rp10 has been received. Ref: 219322357443569831.` serta mengekstrak `amount_raw` dan `ref_code`.
+- **Cegah Double Health:** `KuperHeartbeatService` menambahkan guard `heartbeatInFlight` dan jeda minimum `lastCheckTime` agar alarm + scheduler tidak menembak `/health` ganda.
+- **Anti-Bentrok Saat Keluar Aplikasi:** `onStartCommand` tidak lagi memanggil `restartScheduler()` secara membabi buta setiap kali `ACTION_START` masuk.

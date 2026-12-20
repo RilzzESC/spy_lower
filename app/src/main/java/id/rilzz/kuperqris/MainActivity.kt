@@ -128,7 +128,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                     Column {
                         Text("Kuper QRIS Bridge", fontWeight = FontWeight.Bold)
                         Text(
-                            "v2.1 • HiOS Background Resilient",
+                            "v2.2 • Single Health + Payment Filter",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -325,9 +325,9 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Filter ketat hanya QRIS", style = MaterialTheme.typography.bodyMedium)
+                                Text("Filter ketat pembayaran ShopeePay", style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "Matikan sementara saat debug notif masuk",
+                                    "Cocok untuk 'Payment of Rp... received' maupun QRIS",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -371,10 +371,12 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                                     scope.launch {
                                         val now = System.currentTimeMillis()
                                         val payload = JSONObject().apply {
-                                            put("source", "shopeepay_qris_test")
+                                            put("source", "shopeepay_payment_test")
                                             put("package_name", "id.rilzz.kuperqris")
-                                            put("title", "TES KUPER QRIS")
-                                            put("message", "Pembayaran QRIS Rp1.000 diterima (tes)")
+                                            put("title", "Payment of Rp10 received")
+                                            put("message", "A payment of Rp10 has been received. Ref: TEST.")
+                                            put("amount_raw", "rp10")
+                                            put("ref_code", "TEST")
                                             put("post_time_ms", now)
                                             put("device_time_ms", now)
                                         }.toString()
@@ -412,7 +414,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Riwayat Aktivitas & QRIS", fontWeight = FontWeight.Bold)
+                    Text("Riwayat Aktivitas & Payment", fontWeight = FontWeight.Bold)
                     TextButton(onClick = {
                         store.clearLogs()
                         refreshState()
