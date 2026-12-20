@@ -1,5 +1,6 @@
 package id.rilzz.kuperqris
 
+import android.util.Log
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
@@ -12,6 +13,7 @@ data class HttpResult(
 )
 
 object NetworkClient {
+    private const val TAG = "NetworkClient"
 
     fun deriveHealthUrl(webhookUrl: String): String {
         val trimmed = webhookUrl.trim().trimEnd('/')
@@ -40,13 +42,16 @@ object NetworkClient {
             }
             val code = conn.responseCode
             val latency = System.currentTimeMillis() - start
-            if (code in 200..299) {
+            val res = if (code in 200..299) {
                 HttpResult(true, code, latency, "Online (${latency}ms)")
             } else {
                 HttpResult(false, code, latency, "HTTP $code (${latency}ms)")
             }
+            Log.d(TAG, "health $healthUrl -> ${res.message}")
+            res
         } catch (e: Exception) {
             val latency = System.currentTimeMillis() - start
+            Log.e(TAG, "health error $healthUrl", e)
             HttpResult(false, 0, latency, "Offline: ${e.javaClass.simpleName}")
         } finally {
             conn?.disconnect()
@@ -83,13 +88,16 @@ object NetworkClient {
 
             val code = conn.responseCode
             val latency = System.currentTimeMillis() - start
-            if (code in 200..299) {
+            val res = if (code in 200..299) {
                 HttpResult(true, code, latency, "Terkirim ($code • ${latency}ms)")
             } else {
                 HttpResult(false, code, latency, "Gagal HTTP $code")
             }
+            Log.d(TAG, "post $serverUrl -> ${res.message}")
+            res
         } catch (e: Exception) {
             val latency = System.currentTimeMillis() - start
+            Log.e(TAG, "post error $serverUrl", e)
             HttpResult(false, 0, latency, "Error: ${e.javaClass.simpleName}")
         } finally {
             conn?.disconnect()

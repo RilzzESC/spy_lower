@@ -1,5 +1,6 @@
 package id.rilzz.kuperqris
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,52 +9,33 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class KuperHeartbeatService : Service() {
 
-    private val handler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private lateinit var store: QrisConfigStore
-    private var isActive = false
-
-    private val checkRunnable = object : Runnable {
-        override fun run() {
-            if (!isActive) return
-            val config = store.load()
-            if (!config.isRunning) {
-                stopSelf()
-                return
-            }
-
-            ioExecutor.execute {
-                val res = NetworkClient.checkHealth(config.serverUrl)
-                store.recordHealthCheck(res.message, res.latencyMs)
-                updateNotification(
-                    title = "Kuper QRIS Bridge • RUNNING",
-                    text = "Server: ${res.message} | TTL: ${config.ttlSeconds}s | Terkirim: ${config.forwardedCount}"
-                )
-            }
-
-            val delayMs = config.ttlSeconds.coerceIn(5, 300) * 1000L
-            handler.postDelayed(this, delayMs)
-        }
-    }
+    private var future: ScheduledFuture<*>? = null
 
     override fun onCreate() {
         super.onCreate()
         store = QrisConfigStore(applicationContext)
         ensureChannel()
+        Log.d(TAG, "onCreate")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            isActive = false
-            handler.removeCallbacks(checkRunnable)
+            Log.d(TAG, "ACTION_STOP received")
+            cancelAlarm(applicationContext)
+            future?.cancel(false)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -64,20 +46,91 @@ class KuperHeartbeatService : Service() {
             NOTIFICATION_ID,
             buildNotification(
                 title = "Kuper QRIS Bridge • RUNNING",
-                text = "Memantau QRIS ShopeePay • TTL ${config.ttlSeconds}s"
+                text = "Server: ${config.lastCheckStatus} | TTL: ${config.ttlSeconds}s | Terkirim: ${config.forwardedCount}"
             )
         )
 
-        isActive = true
-        handler.removeCallbacks(checkRunnable)
-        handler.post(checkRunnable)
+        scheduleNextAlarm(applicationContext, config.ttlSeconds)
+        restartScheduler(config.ttlSeconds)
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val config = store.load()
+        Log.d(TAG, "onTaskRemoved, isRunning=${config.isRunning}")
+        if (config.isRunning) {
+            scheduleNextAlarm(applicationContext, config.ttlSeconds)
+            start(applicationContext, triggerHeartbeatNow = true)
+        }
+    }
+
+    private fun restartScheduler(ttlSeconds: Int) {
+        future?.cancel(false)
+        val period = ttlSeconds.coerceIn(5, 300).toLong()
+        future = scheduler.scheduleAtFixedRate({
+            runHeartbeatCycle()
+        }, 0L, period, TimeUnit.SECONDS)
+    }
+
+    private fun runHeartbeatCycle() {
+        val config = store.load()
+        if (!config.isRunning) {
+            Log.d(TAG, "isRunning=false, stopping service")
+            stopSelf()
+            return
+        }
+
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "KuperQris:HeartbeatLock").apply {
+            setReferenceCounted(false)
+            acquire(10_000L)
+        }
+
+        try {
+            val health = NetworkClient.checkHealth(config.serverUrl)
+            store.recordHealthCheck(health.message, health.latencyMs)
+
+            flushRetryQueue(config)
+
+            val updated = store.load()
+            updateNotification(
+                title = "Kuper QRIS Bridge • RUNNING",
+                text = "Server: ${health.message} | TTL: ${updated.ttlSeconds}s | Queue: ${updated.pendingQueueCount} | OK: ${updated.forwardedCount}"
+            )
+            scheduleNextAlarm(applicationContext, updated.ttlSeconds)
+        } catch (e: Exception) {
+            Log.e(TAG, "Heartbeat error", e)
+        } finally {
+            if (wakeLock.isHeld) {
+                runCatching { wakeLock.release() }
+            }
+        }
+    }
+
+    private fun flushRetryQueue(config: QrisConfig) {
+        val queue = store.getRetryQueue()
+        if (queue.isEmpty()) return
+
+        val remaining = mutableListOf<org.json.JSONObject>()
+        for (item in queue) {
+            val payload = item.optString("payload", "")
+            val preview = item.optString("preview", "Retry QRIS")
+            if (payload.isBlank()) continue
+            val res = NetworkClient.postJson(config.serverUrl, config.apiKey, payload)
+            if (res.ok) {
+                store.recordResult("Retry ${res.message}", preview, incremented = true)
+            } else {
+                remaining.add(item)
+            }
+        }
+        store.saveRetryQueue(remaining)
+    }
+
     override fun onDestroy() {
-        isActive = false
-        handler.removeCallbacks(checkRunnable)
-        ioExecutor.shutdownNow()
+        Log.d(TAG, "onDestroy")
+        future?.cancel(false)
+        scheduler.shutdownNow()
         super.onDestroy()
     }
 
@@ -126,14 +179,16 @@ class KuperHeartbeatService : Service() {
     }
 
     companion object {
+        const val TAG = "KuperHeartbeatService"
         const val CHANNEL_ID = "kuper_qris_status_channel"
         const val NOTIFICATION_ID = 1001
         const val ACTION_START = "id.rilzz.kuperqris.ACTION_START"
         const val ACTION_STOP = "id.rilzz.kuperqris.ACTION_STOP"
 
-        fun start(context: Context) {
+        fun start(context: Context, triggerHeartbeatNow: Boolean = false) {
             val intent = Intent(context, KuperHeartbeatService::class.java).apply {
                 action = ACTION_START
+                putExtra("trigger_now", triggerHeartbeatNow)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -147,6 +202,31 @@ class KuperHeartbeatService : Service() {
                 action = ACTION_STOP
             }
             context.startService(intent)
+        }
+
+        fun scheduleNextAlarm(context: Context, ttlSeconds: Int) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, HeartbeatAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                2001,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val triggerAt = SystemClock.elapsedRealtime() + ttlSeconds.coerceIn(5, 300) * 1000L
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+        }
+
+        fun cancelAlarm(context: Context) {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, HeartbeatAlarmReceiver::class.java)
+            val pi = PendingIntent.getBroadcast(
+                context,
+                2001,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            am.cancel(pi)
         }
     }
 }

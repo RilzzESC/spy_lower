@@ -92,7 +92,6 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
         logs = store.getLogs()
     }
 
-    // Sinkronisasi UI otomatis setiap 2 detik saat layar terbuka
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -129,7 +128,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                     Column {
                         Text("Kuper QRIS Bridge", fontWeight = FontWeight.Bold)
                         Text(
-                            "ShopeePay QRIS • Realtime Monitor",
+                            "v2.1 • HiOS Background Resilient",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -198,7 +197,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 if (config.isRunning)
-                                    "Notif bar aktif • Cek server tiap ${config.ttlSeconds} detik"
+                                    "Alarm + WakeLock + Queue aktif • TTL ${config.ttlSeconds}s"
                                 else
                                     "Aktifkan untuk meneruskan notif & tampil di notif bar",
                                 style = MaterialTheme.typography.bodySmall,
@@ -217,8 +216,8 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                                     filterStrictQris = filterStrictQris
                                 )
                                 if (checked) {
-                                    KuperHeartbeatService.start(context)
-                                    statusFeedback = "Service dijalankan (notif bar aktif)"
+                                    KuperHeartbeatService.start(context, triggerHeartbeatNow = true)
+                                    statusFeedback = "Service dijalankan (alarm + notif bar aktif)"
                                 } else {
                                     KuperHeartbeatService.stop(context)
                                     statusFeedback = "Service dihentikan"
@@ -261,8 +260,9 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MetricCard("Terkirim", config.forwardedCount.toString(), Modifier.weight(0.9f))
-                    MetricCard("Koneksi Server", config.lastCheckStatus, Modifier.weight(1.5f))
+                    MetricCard("Terkirim", config.forwardedCount.toString(), Modifier.weight(0.75f))
+                    MetricCard("Antrean", config.pendingQueueCount.toString(), Modifier.weight(0.75f))
+                    MetricCard("Server", config.lastCheckStatus, Modifier.weight(1.4f))
                 }
             }
 
@@ -353,7 +353,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                                         filterStrictQris = filterStrictQris
                                     )
                                     if (config.isRunning) {
-                                        KuperHeartbeatService.start(context)
+                                        KuperHeartbeatService.start(context, triggerHeartbeatNow = true)
                                     }
                                     statusFeedback = "Konfigurasi & TTL tersimpan"
                                     refreshState()
@@ -455,7 +455,7 @@ private fun KuperQrisScreen(store: QrisConfigStore) {
                                     item.status,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (item.status.startsWith("Terkirim")) Color(0xFF69F0AE) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (item.status.startsWith("Terkirim") || item.status.startsWith("Retry Terkirim")) Color(0xFF69F0AE) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Spacer(Modifier.height(4.dp))

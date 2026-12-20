@@ -3,6 +3,7 @@ package id.rilzz.kuperqris
 import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Log
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
@@ -16,6 +17,7 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         store = QrisConfigStore(applicationContext)
+        Log.d(TAG, "onCreate")
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -31,6 +33,8 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
         val text = (bigText ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()).trim()
         val combined = "$title $text".lowercase()
+
+        Log.d(TAG, "pkg=$pkg title=$title text=$text")
 
         if (config.filterStrictQris && !isShopeePayQrisPayment(combined)) {
             store.appendLog("[$pkg] $title: $text", "Dilewati (bukan QRIS)")
@@ -52,9 +56,15 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
             put("device_time_ms", now)
         }.toString()
 
+        val preview = "$title: $text"
         ioExecutor.execute {
             val res = NetworkClient.postJson(config.serverUrl, config.apiKey, payload)
-            store.recordResult(res.message, "$title: $text", incremented = res.ok)
+            if (res.ok) {
+                store.recordResult(res.message, preview, incremented = true)
+            } else {
+                store.enqueueRetry(payload, preview)
+                store.recordResult("Queued (${res.message})", preview, incremented = false)
+            }
         }
     }
 
@@ -75,5 +85,9 @@ class ShopeePayQrisListenerService : NotificationListenerService() {
     override fun onDestroy() {
         ioExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    companion object {
+        const val TAG = "ShopeePayQrisListenerService"
     }
 }

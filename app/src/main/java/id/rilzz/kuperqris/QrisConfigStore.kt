@@ -15,6 +15,7 @@ data class QrisConfig(
     val lastCheckStatus: String = "Belum dicek",
     val lastCheckTime: Long = 0L,
     val forwardedCount: Int = 0,
+    val pendingQueueCount: Int = 0,
     val lastLatencyMs: Long = -1L
 )
 
@@ -30,6 +31,7 @@ class QrisConfigStore(context: Context) {
     fun load(): QrisConfig {
         val rawPkgs = prefs.getString("packages", "com.shopeepay.id") ?: "com.shopeepay.id"
         val pkgs = rawPkgs.split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val queueArr = runCatching { JSONArray(prefs.getString("retry_queue", "[]")) }.getOrElse { JSONArray() }
         return QrisConfig(
             isRunning = prefs.getBoolean("is_running", false),
             serverUrl = prefs.getString("server_url", "http://192.168.1.10:8000/webhook/qris").orEmpty(),
@@ -41,6 +43,7 @@ class QrisConfigStore(context: Context) {
             lastCheckStatus = prefs.getString("last_check_status", "Belum dicek").orEmpty(),
             lastCheckTime = prefs.getLong("last_check_time", 0L),
             forwardedCount = prefs.getInt("forwarded_count", 0),
+            pendingQueueCount = queueArr.length(),
             lastLatencyMs = prefs.getLong("last_latency_ms", -1L)
         )
     }
@@ -78,6 +81,33 @@ class QrisConfigStore(context: Context) {
             .putLong("last_check_time", System.currentTimeMillis())
             .putLong("last_latency_ms", latencyMs)
             .apply()
+    }
+
+    fun enqueueRetry(payload: String, preview: String) {
+        val arr = runCatching { JSONArray(prefs.getString("retry_queue", "[]")) }.getOrElse { JSONArray() }
+        if (arr.length() >= 100) return
+        val item = JSONObject().apply {
+            put("payload", payload)
+            put("preview", preview)
+            put("ts", System.currentTimeMillis())
+        }
+        arr.put(item)
+        prefs.edit().putString("retry_queue", arr.toString()).apply()
+    }
+
+    fun getRetryQueue(): List<JSONObject> {
+        val arr = runCatching { JSONArray(prefs.getString("retry_queue", "[]")) }.getOrElse { JSONArray() }
+        return buildList {
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { add(it) }
+            }
+        }
+    }
+
+    fun saveRetryQueue(items: List<JSONObject>) {
+        val arr = JSONArray()
+        items.takeLast(100).forEach { arr.put(it) }
+        prefs.edit().putString("retry_queue", arr.toString()).apply()
     }
 
     fun clearLogs() {

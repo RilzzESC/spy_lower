@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
+from datetime import datetime
 import os
 
 app = FastAPI(title="Kuper QRIS Webhook Server")
@@ -17,12 +18,15 @@ class QrisPayload(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    now = datetime.now().strftime("%H:%M:%S")
+    print(f"[HEALTH] {now} -> ok")
+    return {"status": "ok", "time": now}
 
 
 @app.post("/webhook/qris")
 def receive_qris(payload: QrisPayload, authorization: str | None = Header(default=None)):
     if EXPECTED_TOKEN and authorization != f"Bearer {EXPECTED_TOKEN}":
         raise HTTPException(status_code=401, detail="Unauthorized")
-    print(f"[QRIS] {payload.package_name} | {payload.title} -> {payload.message}")
+    now = datetime.now().strftime("%H:%M:%S")
+    print(f"[QRIS {now}] {payload.package_name} | {payload.title} -> {payload.message}")
     return {"ok": True, "source": payload.source}
