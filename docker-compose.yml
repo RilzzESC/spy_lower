@@ -1,0 +1,8 @@
+services:
+  kuper-qris-server:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - QRIS_WEBHOOK_TOKEN=ganti-dengan-token-rahasia
+    restart: unless-stopped
